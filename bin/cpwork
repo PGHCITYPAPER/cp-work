@@ -1,0 +1,214 @@
+#!/usr/bin/env node
+// cpwork — command-line access to the City Paper project board (work.pghcitypaper.com).
+// Zero dependencies. Used by the cp-work Claude skill; fine for humans too.
+//
+// Auth: an API key from the board (account menu → Claude access), read from $CPWORK_TOKEN or
+// ~/.config/cp-work/token. Server: $CPWORK_URL, else http://127.0.0.1:3330 if it answers, else
+// https://work.pghcitypaper.com.
+import { readFileSync, existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+const HELP = `cpwork <command> [options]          (all output is JSON)
+
+Reading
+  whoami                              who the key belongs to
+  people                              everyone on the board
+  projects [--all] [--category C] [--person EMAIL] [--q TEXT]
+  project <id|name>                   one project with its tasks
+  tasks [--mine] [--person EMAIL] [--project <id|name>] [--due overdue|today|week] [--done] [--q TEXT]
+  task <id>
+  activity [--ref ID]                 recent changes
+
+Writing
+  add-task --project <id|name> --title T [--owner EMAIL|me|none] [--co EMAIL,EMAIL] [--due YYYY-MM-DD]
+           [--parent TASK_ID] [--also <id|name>,…] [--notes T] [--link URL[|label]]…
+  update-task <id> [--title T] [--owner …] [--co …] [--due YYYY-MM-DD|none] [--notes T]
+           [--also …] [--project <id|name>] [--link URL[|label]]…
+  done <task-id>… | undone <task-id>…
+  delete-task <id>
+  add-project --name N --category C [--description D] [--owner EMAIL] [--co EMAIL] [--due DATE] [--private]
+  update-project <id|name> [--name …] [--description …] [--category …] [--owner …] [--co EMAIL|none] [--due …|none] [--private true|false]
+  finish-project <id|name> | reopen-project <id|name>
+  add-person --email E [--name N]
+`;
+
+const argv = process.argv.slice(2);
+const cmd = argv.shift();
+if (!cmd || cmd === 'help' || cmd === '--help') { process.stdout.write(HELP); process.exit(0); }
+
+function parse(args) {
+  const out = { _: [] };
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a.startsWith('--')) {
+      const k = a.slice(2);
+      const v = args[i + 1] !== undefined && !args[i + 1].startsWith('--') ? args[++i] : true;
+      if (k === 'link') (out.link ||= []).push(v); else out[k] = v;
+    } else out._.push(a);
+  }
+  return out;
+}
+const o = parse(argv);
+
+function token() {
+  if (process.env.CPWORK_TOKEN) return process.env.CPWORK_TOKEN.trim();
+  const f = join(homedir(), '.config', 'cp-work', 'token');
+  if (existsSync(f)) return readFileSync(f, 'utf8').trim();
+  fail('No API key. In the board open the account menu → Claude access → Create a key, then save it to ~/.config/cp-work/token');
+}
+function fail(msg, extra) { process.stderr.write(JSON.stringify({ error: msg, ...extra }) + '\n'); process.exit(1); }
+
+let BASE = process.env.CPWORK_URL;
+async function base() {
+  if (BASE) return BASE;
+  try {
+    const r = await fetch('http://127.0.0.1:3330/healthz', { signal: AbortSignal.timeout(800) });
+    if (r.ok) return (BASE = 'http://127.0.0.1:3330');
+  } catch {}
+  return (BASE = 'https://work.pghcitypaper.com');
+}
+async function api(method, path, body) {
+  const r = await fetch((await base()) + path, {
+    method,
+    headers: { authorization: `Bearer ${token()}`, 'content-type': 'application/json', 'user-agent': 'cpwork-cli/1' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await r.text();
+  let data; try { data = JSON.parse(text); } catch { data = { raw: text.slice(0, 300) }; }
+  if (!r.ok) fail(data.error || `HTTP ${r.status}`, { status: r.status, server: BASE });
+  return data;
+}
+
+let STATE;
+const state = async () => (STATE ||= await api('GET', '/api/state'));
+const today = async () => (await state()).today;
+function addDays(iso, n) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+
+async function resolveProject(ref) {
+  if (!ref || ref === true) fail('Which project? Pass an id or part of its name.');
+  const s = await state();
+  const exact = s.projects.find((p) => p.id === ref || p.name.toLowerCase() === String(ref).toLowerCase());
+  if (exact) return exact;
+  const hits = s.projects.filter((p) => p.name.toLowerCase().includes(String(ref).toLowerCase()));
+  if (hits.length === 1) return hits[0];
+  fail(hits.length ? `"${ref}" matches several projects` : `No project matches "${ref}"`, { matches: hits.map((p) => ({ id: p.id, name: p.name, status: p.status })) });
+}
+async function resolveEmail(v) {
+  if (v === undefined) return undefined;
+  if (v === 'none' || v === '') return null;
+  const s = await state();
+  if (v === 'me') return s.me.email;
+  if (String(v).includes('@')) return String(v).toLowerCase();
+  const hits = s.people.filter((p) => (p.name || '').toLowerCase() === String(v).toLowerCase() || p.email.split('@')[0] === String(v).toLowerCase());
+  if (hits.length === 1) return hits[0].email;
+  fail(`Can't tell who "${v}" is — use their email`, { people: s.people.map((p) => ({ email: p.email, name: p.name })) });
+}
+const csv = (v) => (v === undefined || v === true ? undefined : String(v).split(',').map((x) => x.trim()).filter(Boolean));
+const dueArg = (v) => (v === undefined ? undefined : v === 'none' ? null : v);
+const linksArg = (arr) => arr?.map((l) => { const [url, ...rest] = String(l).split('|'); return { type: 'link', url, label: rest.join('|') || undefined }; });
+
+function slimTask(t, s) {
+  const p = s.projects.find((x) => x.id === t.projectId);
+  return {
+    id: t.id, title: t.title, project: p?.name, projectId: t.projectId, owner: t.assigneeEmail, coOwners: t.coAssignees,
+    due: t.due, done: t.done, ...(t.parentId ? { parentId: t.parentId } : {}), ...(t.alsoIn.length ? { alsoIn: t.alsoIn } : {}),
+    ...(t.notes ? { notes: t.notes } : {}), ...(t.links.length ? { links: t.links } : {}),
+  };
+}
+const out = (x) => process.stdout.write(JSON.stringify(x, null, 2) + '\n');
+
+switch (cmd) {
+  case 'whoami': { const s = await state(); out({ ...s.me, server: BASE, today: s.today }); break; }
+  case 'people': out((await state()).people); break;
+  case 'projects': {
+    const s = await state();
+    let ps = s.projects.filter((p) => o.all || p.status === 'active');
+    if (o.category) ps = ps.filter((p) => p.category.toLowerCase() === String(o.category).toLowerCase());
+    if (o.person) { const e = await resolveEmail(o.person); ps = ps.filter((p) => p.ownerEmail === e || p.coOwnerEmail === e); }
+    if (o.q) ps = ps.filter((p) => (p.name + ' ' + p.description).toLowerCase().includes(String(o.q).toLowerCase()));
+    out(ps.map((p) => {
+      const ts = s.tasks.filter((t) => t.projectId === p.id || t.alsoIn.includes(p.id));
+      return { id: p.id, name: p.name, category: p.category, owner: p.ownerEmail, coOwner: p.coOwnerEmail, due: p.due, status: p.status, private: p.private, openTasks: ts.filter((t) => !t.done).length, doneTasks: ts.filter((t) => t.done).length };
+    }));
+    break;
+  }
+  case 'project': {
+    const s = await state(); const p = await resolveProject(o._[0]);
+    out({ ...p, tasks: s.tasks.filter((t) => t.projectId === p.id || t.alsoIn.includes(p.id)).map((t) => slimTask(t, s)) });
+    break;
+  }
+  case 'tasks': {
+    const s = await state(); const t0 = s.today;
+    const active = new Set(s.projects.filter((p) => p.status === 'active').map((p) => p.id));
+    let ts = s.tasks.filter((t) => (o.done ? t.done : !t.done) && active.has(t.projectId));
+    if (o.mine) ts = ts.filter((t) => t.assigneeEmail === s.me.email || t.coAssignees.includes(s.me.email));
+    if (o.person) { const e = await resolveEmail(o.person); ts = ts.filter((t) => t.assigneeEmail === e || t.coAssignees.includes(e)); }
+    if (o.project) { const p = await resolveProject(o.project); ts = ts.filter((t) => t.projectId === p.id || t.alsoIn.includes(p.id)); }
+    if (o.due === 'overdue') ts = ts.filter((t) => t.due && t.due < t0);
+    if (o.due === 'today') ts = ts.filter((t) => t.due && t.due <= t0);
+    if (o.due === 'week') ts = ts.filter((t) => t.due && t.due <= addDays(t0, 7));
+    if (o.q) ts = ts.filter((t) => t.title.toLowerCase().includes(String(o.q).toLowerCase()));
+    ts.sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
+    out({ today: t0, count: ts.length, tasks: ts.map((t) => slimTask(t, s)) });
+    break;
+  }
+  case 'task': { const s = await state(); const t = s.tasks.find((x) => x.id === o._[0]); if (!t) fail('No such task'); out({ ...slimTask(t, s), subtasks: s.tasks.filter((k) => k.parentId === t.id).map((k) => slimTask(k, s)) }); break; }
+  case 'activity': out(await api('GET', '/api/activity' + (o.ref ? `?ref=${encodeURIComponent(o.ref)}` : ''))); break;
+
+  case 'add-task': {
+    const p = await resolveProject(o.project);
+    const also = csv(o.also) ? await Promise.all(csv(o.also).map(async (r) => (await resolveProject(r)).id)) : undefined;
+    const body = { projectId: p.id, title: o.title, due: dueArg(o.due), parentId: o.parent, alsoIn: also, notes: o.notes, links: linksArg(o.link) };
+    const owner = await resolveEmail(o.owner ?? 'me'); body.assigneeEmail = owner;
+    if (o.co) body.coAssignees = await Promise.all(csv(o.co).map(resolveEmail));
+    out(await api('POST', '/api/tasks', body));
+    break;
+  }
+  case 'update-task': {
+    const s = await state(); const t = s.tasks.find((x) => x.id === o._[0]); if (!t) fail('No such task');
+    const body = {};
+    if (o.title !== undefined) body.title = o.title;
+    if (o.due !== undefined) body.due = dueArg(o.due);
+    if (o.notes !== undefined) body.notes = o.notes === true ? '' : o.notes;
+    if (o.owner !== undefined) body.assigneeEmail = await resolveEmail(o.owner);
+    if (o.co !== undefined) body.coAssignees = o.co === 'none' ? [] : await Promise.all(csv(o.co).map(resolveEmail));
+    if (o.also !== undefined) body.alsoIn = o.also === 'none' ? [] : await Promise.all(csv(o.also).map(async (r) => (await resolveProject(r)).id));
+    if (o.project !== undefined) body.projectId = (await resolveProject(o.project)).id;
+    if (o.link) body.links = [...t.links, ...linksArg(o.link)];
+    out(await api('PATCH', `/api/tasks/${t.id}`, body));
+    break;
+  }
+  case 'done': case 'undone': {
+    if (!o._.length) fail('Pass one or more task ids');
+    const res = [];
+    for (const id of o._) res.push(await api('POST', `/api/tasks/${id}/done`, { done: cmd === 'done' }));
+    out(res.map((t) => ({ id: t.id, title: t.title, done: t.done })));
+    break;
+  }
+  case 'delete-task': out(await api('DELETE', `/api/tasks/${o._[0]}`)); break;
+  case 'add-project': {
+    const body = { name: o.name, category: o.category, description: o.description, due: dueArg(o.due), private: !!o.private };
+    body.ownerEmail = await resolveEmail(o.owner ?? 'me');
+    if (o.co) body.coOwnerEmail = await resolveEmail(o.co);
+    out(await api('POST', '/api/projects', body));
+    break;
+  }
+  case 'update-project': {
+    const p = await resolveProject(o._[0]); const body = {};
+    for (const k of ['name', 'description', 'category']) if (o[k] !== undefined) body[k] = o[k];
+    if (o.due !== undefined) body.due = dueArg(o.due);
+    if (o.owner !== undefined) body.ownerEmail = await resolveEmail(o.owner);
+    if (o.co !== undefined) body.coOwnerEmail = await resolveEmail(o.co);
+    if (o.private !== undefined) body.private = o.private === true || o.private === 'true';
+    out(await api('PATCH', `/api/projects/${p.id}`, body));
+    break;
+  }
+  case 'finish-project': case 'reopen-project': {
+    const p = await resolveProject(o._[0]);
+    out(await api('POST', `/api/projects/${p.id}/${cmd === 'finish-project' ? 'finish' : 'reopen'}`));
+    break;
+  }
+  case 'add-person': out(await api('POST', '/api/people', { email: o.email, name: o.name })); break;
+  default: fail(`Unknown command "${cmd}". Run cpwork help.`);
+}

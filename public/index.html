@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CP Project Board</title>
+<link rel="icon" href="/favicon.svg">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div class="brand" id="brand">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg>
+      CP Project Board
+    </div>
+    <nav class="tabs" aria-label="Views">
+      <button data-view="projects">Projects</button>
+      <button data-view="all">All tasks</button>
+      <button data-view="mine">My tasks <span class="count" id="mine-count" hidden></span></button>
+      <button data-view="notifications">Notifications</button>
+    </nav>
+    <button class="btn primary" id="new-project">New project</button>
+    <div class="acct">
+      <button class="btn" id="acct-btn" aria-haspopup="true" title="Account"><span class="av" id="acct-av">?</span></button>
+      <div class="acct-menu" id="acct-menu" hidden>
+        <div class="who" id="acct-who"></div>
+        <button data-act="name">Change my name</button>
+        <button data-act="claude">Claude access</button>
+        <button data-act="logout">Sign out</button>
+      </div>
+    </div>
+  </header>
+  <div id="main"><p class="empty">Loading the board…</p></div>
+</div>
+<dialog id="dlg"></dialog>
+<div id="toast" hidden></div>
+<script src="/app.js" type="module"></script>
+</body>
+</html>

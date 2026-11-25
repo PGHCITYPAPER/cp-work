@@ -1,0 +1,29 @@
+{
+  "name": "cp-work",
+  "private": true,
+  "version": "0.1.0",
+  "description": "City Paper project board (work.pghcitypaper.com): projects, tasks and reminders for the team.",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "NODE_ENV=production tsx server/index.ts",
+    "dev": "tsx watch server/index.ts",
+    "import:sheet": "zsh scripts/import-sheet.sh",
+    "import:json": "tsx scripts/import.ts",
+    "backup": "tsx scripts/admin.ts backup",
+    "admin": "tsx scripts/admin.ts",
+    "notify": "tsx server/notify-run.ts",
+    "test": "tsx --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.13.7",
+    "hono": "^4.6.14",
+    "jose": "^5.9.6"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

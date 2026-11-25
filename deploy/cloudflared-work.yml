@@ -1,0 +1,11 @@
+# City Paper project board — Cloudflare Tunnel config.
+# work.pghcitypaper.com → local cp-work server on :3330. Google sign-in (pghcitypaper.com only)
+# is enforced by the app itself, the same way the CRM does it — there is no Access app in front.
+tunnel: cp-work
+credentials-file: /Users/cmaury/.cloudflared/d766c3eb-9001-4ccf-a420-db7d906954c0.json
+metrics: 127.0.0.1:20261
+
+ingress:
+  - hostname: work.pghcitypaper.com
+    service: http://127.0.0.1:3330
+  - service: http_status:404
