@@ -40,6 +40,8 @@ lose those changes) unless `--force`. Ids from the Sheet (`pr…`, `tk…`) are 
 
 ## Claude skill + CLI
 
+Teammates: hand [TEAM-SETUP.md](TEAM-SETUP.md) to your Claude Code to install the skill and set up the repo.
+
 `bin/cpwork` (symlinked to `~/.local/bin/cpwork`) is a zero-dependency CLI over the JSON API, used by the
 `cp-work` skill (`skill/cp-work/SKILL.md`, symlinked into `~/.claude/skills/`). It authenticates with a
 per-person API key (`cpw_…`) created in the app under account menu → **Claude access**, stored in
