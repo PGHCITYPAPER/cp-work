@@ -14,6 +14,11 @@ The City Paper project board at **https://work.pghcitypaper.com**, rebuilt from 
   `MAIL_ENABLED=1` in `.env` (through google-multi-mcp's `paper` Gmail account); otherwise each message is
   written to `…/CPWork/mail-preview/` and logged in `mail_log`.
 
+## Contributing
+
+Agents and people follow [CLAUDE.md](CLAUDE.md) (the InformUp engineering harness: PR gates, CI with tests and a
+coverage ratchet, git hooks, [docs/README.md](docs/README.md) for which doc owns what). `npm test` runs the suite.
+
 ## Running
 
 | What | How |
