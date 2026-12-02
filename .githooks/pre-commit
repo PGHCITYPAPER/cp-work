@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Fast-path checks at commit time. CI remains the guarantee — this exists so
+# malformed work never leaves the machine. Activate with:
+#   ./install-pre-commit-hooks.sh   (idempotent; run once per session)
+#
+# PRINCIPLE (pilot-learned): each block MIRRORS a CI check, same tool, same
+# version — a commit that passes the hook passes the corresponding required
+# status check. Keep blocks cheap (seconds); expensive suites belong in CI.
+set -euo pipefail
+
+ROOT="$(git rev-parse --show-toplevel)"
+
+# Keep docs/inventory.md (the reuse-surface index) in sync automatically:
+# regenerate from the working tree and stage it, so a commit touching the
+# reuse surface can't leave the index stale (CI drift-checks it; this spares
+# a red build). No-ops when nothing changed. Guarded so the hook works on
+# branches predating the generator.
+if [[ -f "$ROOT/scripts/generate-inventory.mjs" ]]; then
+  echo "==> Regenerating reuse inventory (docs/inventory.md)..."
+  (cd "$ROOT" && node scripts/generate-inventory.mjs)
+  git -C "$ROOT" add docs/inventory.md
+fi
+
+# Mirror the CI `format` job with the root-pinned formatter version.
+# Requires a root package.json with a format:check script (Prettier setups).
+if [[ -f "$ROOT/package.json" ]] && grep -q '"format:check"' "$ROOT/package.json"; then
+  echo "==> Checking formatting (Prettier)..."
+  (cd "$ROOT" && npm run format:check)
+fi
+
+# --- typecheck: mirrors the CI `typecheck` job ------------------------------
+echo "==> Type-check (tsc --noEmit)..."
+(cd "$ROOT" && npm run --silent typecheck)
+
+echo "==> Pre-commit checks passed."
