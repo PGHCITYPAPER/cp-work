@@ -1,0 +1,47 @@
+# Typecheck + tests with the coverage ratchet. Adapted from the engineering
+# harness's quality.yml.example for this repo: one package at the root, so there
+# is no `changes` job or path filter. Both jobs always run, which keeps them
+# safe to list as required checks (a path-filtered workflow that never starts
+# leaves a required check waiting forever).
+
+name: Quality
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  typecheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --prefer-offline --no-audit --fund=false
+      - run: npm run typecheck
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --prefer-offline --no-audit --fund=false
+      # Writes coverage/coverage-summary.json (c8 json-summary) for the ratchet.
+      - run: npm run test:coverage
+      - name: Coverage ratchet
+        run: .github/scripts/coverage-ratchet.sh cp-work
